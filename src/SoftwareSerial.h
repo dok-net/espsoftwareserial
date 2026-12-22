@@ -1,5 +1,5 @@
 /*
-SoftwareSerial.h - Implementation of the Arduino software serial for ESP8266/ESP32.
+SoftwareSerial.h - Implementation of the Arduino software serial for ESP32.
 Copyright (c) 2015-2016 Peter Lerup. All rights reserved.
 Copyright (c) 2018-2019 Dirk O. Kaar. All rights reserved.
 
@@ -23,6 +23,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include <circular_queue.h>
 #include <Stream.h>
+#include <soc/soc_caps.h>
 
 // Define lets bittiming calculation be based on cpu cycles instead
 // microseconds. This has higher resolution and general precision under
@@ -45,63 +46,71 @@ public:
 };
 
 class GpioCapabilities : private IGpioCapabilities {
+    static constexpr uint64_t reservedFlashPsramMask() noexcept {
+    #if defined(CONFIG_IDF_TARGET_ESP32)
+        // Datasheet Section 2.6: SPI0/1 flash on GPIO 6..11; GPIO 16..17 used when PSRAM is enabled
+        return (0x3FULL << 6)
+        #if defined(BOARD_HAS_PSRAM) || defined(CONFIG_SPIRAM)
+             | (0x3ULL << 16)
+        #endif
+            ;
+    #elif defined(CONFIG_IDF_TARGET_ESP32S2) || defined(CONFIG_IDF_TARGET_ESP32S3)
+        // Datasheet Section 2.6: SPI0/1 flash & PSRAM on GPIO 26..32; GPIO 33..37 reserved for Octal flash/PSRAM
+        return (0x7FULL << 26)
+        #if defined(CONFIG_SPIRAM_MODE_OCT) || defined(CONFIG_ESPTOOLPY_FLASHMODE_OPI)
+             | (0x1FULL << 33)
+        #endif
+            ;
+    #elif defined(CONFIG_IDF_TARGET_ESP32C2)
+        // In-package SiP flash on GPIO 11..17
+        return (0x7FULL << 11);
+    #elif defined(CONFIG_IDF_TARGET_ESP32C3)
+        // Datasheet Section 2.6: SPI0/1 flash on GPIO 12..17
+        return (0x3FULL << 12);
+    #elif defined(CONFIG_IDF_TARGET_ESP32C5)
+        // SPI0/1 flash & PSRAM on GPIO 16..22 (GPIO 15 SPICS1 when PSRAM enabled)
+        return (0x7FULL << 16)
+        #if defined(BOARD_HAS_PSRAM) || defined(CONFIG_SPIRAM)
+             | (1ULL << 15)
+        #endif
+            ;
+    #elif defined(CONFIG_IDF_TARGET_ESP32C6)
+        // SPI0/1 flash on GPIO 24..30
+        return (0x7FULL << 24);
+    #elif defined(CONFIG_IDF_TARGET_ESP32H2)
+        // SPI0/1 flash on GPIO 15..21 (GPIO 6..7 unbonded on SiP flash variants)
+        return (0x7FULL << 15) | (0x3ULL << 6);
+    #elif defined(CONFIG_IDF_TARGET_ESP32P4)
+        // Dedicated flash & in-package PSRAM pins; all GPIO 0..54 are available
+        return 0ULL;
+    #else
+        return 0ULL;
+    #endif
+    }
+
 public:
-    static constexpr bool isValidPin(int8_t pin) {
-    #if defined(ESP8266)
-        return (pin >= 0 && pin <= 16) && !isFlashInterfacePin(pin);
-    #elif defined(ESP32)
-        // Remove the strapping pins as defined in the datasheets, they affect bootup and other critical operations
-        // Remove the flash memory pins on related devices, since using these causes memory access issues.
-    #ifdef CONFIG_IDF_TARGET_ESP32
-        // Datasheet https://www.espressif.com/sites/default/files/documentation/esp32_datasheet_en.pdf,
-        // Pinout    https://docs.espressif.com/projects/esp-idf/en/latest/esp32/_images/esp32-devkitC-v4-pinout.jpg
-        return (pin == 1) || (pin >= 3 && pin <= 5) ||
-            (pin >= 12 && pin <= 15) ||
-            (!psramFound() && pin >= 16 && pin <= 17) ||
-            (pin >= 18 && pin <= 19) ||
-            (pin >= 21 && pin <= 23) || (pin >= 25 && pin <= 27) || (pin >= 32 && pin <= 39);
-    #elif CONFIG_IDF_TARGET_ESP32S2
-        // Datasheet https://www.espressif.com/sites/default/files/documentation/esp32-s2_datasheet_en.pdf,
-        // Pinout    https://docs.espressif.com/projects/esp-idf/en/latest/esp32s2/_images/esp32-s2_saola1-pinout.jpg
-        return (pin >= 1 && pin <= 21) || (pin >= 33 && pin <= 44);
-    #elif CONFIG_IDF_TARGET_ESP32C3
-        // Datasheet https://www.espressif.com/sites/default/files/documentation/esp32-c3_datasheet_en.pdf,
-        // Pinout    https://docs.espressif.com/projects/esp-idf/en/latest/esp32c3/_images/esp32-c3-devkitm-1-v1-pinout.jpg
-        return (pin >= 0 && pin <= 1) || (pin >= 3 && pin <= 7) || (pin >= 18 && pin <= 21);
-    #else
-        return pin >= 0;
-    #endif
-    #else
-        return pin >= 0;
-    #endif
+    static bool isValidPin(int8_t pin) {
+        if (pin < 0 || pin >= SOC_GPIO_PIN_COUNT) { return false; }
+        if (!digitalPinIsValid(pin)) { return false; }
+        return ((1ULL << static_cast<uint8_t>(pin)) & reservedFlashPsramMask()) == 0ULL;
     }
 
-    static constexpr bool isValidInputPin(int8_t pin) {
-        return isValidPin(pin)
-    #if defined(ESP8266)
-            && (pin != 16)
-    #endif
-            ;
+    static bool isValidInputPin(int8_t pin) {
+        return isValidPin(pin);
     }
 
-    static constexpr bool isValidOutputPin(int8_t pin) {
-        return isValidPin(pin)
-    #if defined(ESP32)
-    #ifdef CONFIG_IDF_TARGET_ESP32
-            && (pin < 34)
-    #elif CONFIG_IDF_TARGET_ESP32S2
-            && (pin <= 45)
-    #elif CONFIG_IDF_TARGET_ESP32C3
-            // no restrictions
-    #endif
-    #endif
-            ;
+    static bool isValidOutputPin(int8_t pin) {
+        return isValidPin(pin) && digitalPinCanOutput(pin);
     }
 
     // result is only defined for a valid Rx pin
     static constexpr bool hasPullUp(int8_t pin) {
-    #if defined(ESP32)
+    #if defined(CONFIG_IDF_TARGET_ESP32)
+        // Datasheet Section 2.3.1: GPIO 34..39 lack internal pull-up/pull-down resistors
         return !(pin >= 34 && pin <= 39);
+    #elif defined(CONFIG_IDF_TARGET_ESP32S2)
+        // Datasheet Section 4.2.1.1: GPIO 46 is input-only with fixed pull-down
+        return pin != 46;
     #else
         (void)pin;
         return true;
@@ -202,11 +211,7 @@ public:
     bool overflow();
 
     int available() override;
-#if defined(ESP8266)
-    int availableForWrite() override {
-#else
     int availableForWrite() {
-#endif
         if (!m_txValid) return 0;
         return 1;
     }
@@ -230,11 +235,7 @@ public:
         return (0x9669 >> byte) & 1;
     }
     /// The read(buffer, size) functions are non-blocking, the same as readBytes but without timeout
-    int read(uint8_t* buffer, size_t size)
-#if defined(ESP8266)
-        override
-#endif
-        ;
+    int read(uint8_t* buffer, size_t size);
     /// The read(buffer, size) functions are non-blocking, the same as readBytes but without timeout
     int read(char* buffer, size_t size) {
         return read(reinterpret_cast<uint8_t*>(buffer), size);
@@ -261,7 +262,6 @@ public:
     operator bool() const {
         return (-1 == m_rxPin || m_rxValid) && (-1 == m_txPin || m_txValid) && !(-1 == m_rxPin && m_oneWire);
     }
-
     /// Disable or enable interrupts on the rx pin.
     void enableRx(bool on);
     /// One wire control.
@@ -350,9 +350,7 @@ private:
     // Member variables
     volatile uint32_t* m_rxReg;
     uint32_t m_rxBitMask;
-#if !defined(ESP8266)
     volatile uint32_t* m_txReg;
-#endif
     uint32_t m_txBitMask;
     int8_t m_txEnablePin = -1;
     uint8_t m_dataBits;
@@ -380,11 +378,7 @@ private:
     std::unique_ptr<circular_queue<uint8_t> > m_parityBuffer;
     uint32_t m_periodStart;
     uint32_t m_periodDuration;
-#ifndef ESP32
-    static uint32_t m_savedPS;
-#else
     static portMUX_TYPE m_interruptsMux;
-#endif
     // the ISR stores the relative bit times in the buffer. The inversion corrected level is used as sign bit (2's complement):
     // 1 = positive including 0, 0 = negative.
     std::unique_ptr<circular_queue<uint32_t, UARTBase*> > m_isrBuffer;
@@ -423,7 +417,7 @@ public:
         int bufCapacity = 64, int isrBufCapacity = 0) {
         UARTBase::begin(baud, config, rxPin, txPin, invert);
         if (GpioCapabilities::isValidInputPin(rxPin)) {
-            beginRx(GpioCapabilities:: hasPullUp(rxPin), bufCapacity, isrBufCapacity);
+            beginRx(GpioCapabilities::hasPullUp(rxPin), bufCapacity, isrBufCapacity);
         }
         if (GpioCapabilities::isValidOutputPin(txPin)) {
             beginTx();
@@ -495,18 +489,4 @@ using EspSoftwareSerial::SWSERIAL_6S2;
 using EspSoftwareSerial::SWSERIAL_7S2;
 using EspSoftwareSerial::SWSERIAL_8S2;
 
-#if __GNUC__ < 12
-// The template member functions below must be in IRAM, but due to a bug GCC doesn't currently
-// honor the attribute. Instead, it is possible to do explicit specialization and adorn
-// these with the IRAM attribute:
-// Delegate<>::operator (), circular_queue<>::available,
-// circular_queue<>::available_for_push, circular_queue<>::push_peek, circular_queue<>::push
-
-extern template void delegate::detail::DelegateImpl<void*, void>::operator()() const;
-extern template size_t circular_queue<uint32_t, EspSoftwareSerial::UARTBase*>::available() const;
-extern template bool circular_queue<uint32_t, EspSoftwareSerial::UARTBase*>::push(uint32_t&&);
-extern template bool circular_queue<uint32_t, EspSoftwareSerial::UARTBase*>::push(const uint32_t&);
-#endif // __GNUC__ < 12
-
 #endif // __SoftwareSerial_h
-
