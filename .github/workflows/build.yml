@@ -1,0 +1,54 @@
+name: Build Examples
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        fqbn:
+          - esp32:esp32:esp32
+          - esp32:esp32:esp32s2
+          - esp32:esp32:esp32s3
+          - esp32:esp32:esp32c2
+          - esp32:esp32:esp32c3
+          - esp32:esp32:esp32c5
+          - esp32:esp32:esp32c6
+          - esp32:esp32:esp32h2
+          - esp32:esp32:esp32p4
+        sketch:
+          - examples/swsertest/swsertest.ino
+          - examples/loopback/loopback.ino
+          - examples/onewiretest/onewiretest.ino
+          - examples/repeater/repeater.ino
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Arduino CLI
+        uses: arduino/setup-arduino-cli@v2
+
+      - name: Install ESP32 core and ghostl dependency
+        run: |
+          arduino-cli config init
+          arduino-cli config add board_manager.additional_urls https://github.io
+          arduino-cli core update-index
+          arduino-cli core install esp32:esp32
+          arduino-cli lib install ghostl
+
+      - name: Link library into sketchbook
+        run: |
+          mkdir -p ~/Arduino/libraries
+          ln -s "$GITHUB_WORKSPACE" ~/Arduino/libraries/EspSoftwareSerial
+
+      - name: Compile ${{ matrix.sketch }} for ${{ matrix.fqbn }}
+        run: |
+          arduino-cli compile --warnings all --fqbn ${{ matrix.fqbn }} ${{ matrix.sketch }}
+
