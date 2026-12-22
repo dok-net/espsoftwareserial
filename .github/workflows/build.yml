@@ -22,10 +22,12 @@ jobs:
           - esp32:esp32:esp32h2
           - esp32:esp32:esp32p4
         sketch:
-          - examples/swsertest/swsertest.ino
+          - examples/bitpattern/bitpattern.ino
           - examples/loopback/loopback.ino
           - examples/onewiretest/onewiretest.ino
+          - examples/onreceive/onreceive.ino
           - examples/repeater/repeater.ino
+          - examples/swsertest/swsertest.ino
 
     steps:
       - name: Checkout EspSoftwareSerial
