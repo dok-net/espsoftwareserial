@@ -1,30 +1,31 @@
 {
-    "name": "EspSoftwareSerial",
-    "version": "8.2.0",
-    "description": "Implementation of the Arduino software serial for ESP8266/ESP32.",
-    "keywords": [
-        "serial", "io", "softwareserial"
-    ],
-    "repository":
+  "name": "EspSoftwareSerial",
+  "version": "9.0.0",
+  "keywords": "uart, serial, softserial, esp32, esp32s2, esp32s3, esp32c3, esp32c6, esp32p4",
+  "description": "Implementation of the Arduino software serial for ESP32.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com"
+  },
+  "authors": [
     {
-        "type": "git",
-        "url": "https://github.com/plerup/espsoftwareserial"
+      "name": "Peter Lerup",
+      "email": "peter@lerup.com"
     },
-    "authors": [
-        {
-            "name": "Dirk Kaar"
-        },
-        {
-            "name": "Peter Lerup"
-        }
-    ],
-    "license": "LGPL-2.1+",
-    "frameworks": "arduino",
-    "platforms": [
-        "espressif8266", "espressif32"
-    ],
-    "dependencies":
     {
-        "dok-net/ghostl": "^1.0.0"
+      "name": "Dirk Kaar",
+      "email": "dok@dok-net.net",
+      "maintainer": true
     }
+  ],
+  "license": "LGPL-2.1-or-later",
+  "homepage": "https://github.com",
+  "dependencies": {
+    "dok-net/ghostl": "^2.0.0"
+  },
+  "frameworks": "arduino",
+  "platforms": [
+    "espressif32"
+  ]
 }
+
