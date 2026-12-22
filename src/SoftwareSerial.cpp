@@ -1,5 +1,5 @@
 /*
-SoftwareSerial.cpp - Implementation of the Arduino software serial for ESP8266/ESP32.
+SoftwareSerial.cpp - Implementation of the Arduino software serial for ESP32.
 Copyright (c) 2015-2016 Peter Lerup. All rights reserved.
 Copyright (c) 2018-2019 Dirk O. Kaar. All rights reserved.
 
@@ -23,28 +23,16 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 using namespace EspSoftwareSerial;
 
-#ifndef ESP32
-uint32_t UARTBase::m_savedPS = 0;
-#else
 portMUX_TYPE UARTBase::m_interruptsMux = portMUX_INITIALIZER_UNLOCKED;
-#endif
 
 ALWAYS_INLINE_ATTR inline void IRAM_ATTR UARTBase::disableInterrupts()
 {
-#ifndef ESP32
-    m_savedPS = xt_rsil(15);
-#else
     taskENTER_CRITICAL(&m_interruptsMux);
-#endif
 }
 
 ALWAYS_INLINE_ATTR inline void IRAM_ATTR UARTBase::restoreInterrupts()
 {
-#ifndef ESP32
-    xt_wsr_ps(m_savedPS);
-#else
     taskEXIT_CRITICAL(&m_interruptsMux);
-#endif
 }
 
 constexpr uint8_t BYTE_ALL_BITS_SET = ~static_cast<uint8_t>(0);
@@ -94,14 +82,14 @@ void UARTBase::beginRx(bool hasPullUp, int bufCapacity, int isrBufCapacity) {
     m_rxGPIOHasPullUp = hasPullUp;
     m_rxReg = portInputRegister(digitalPinToPort(m_rxPin));
     m_rxBitMask = digitalPinToBitMask(m_rxPin);
-    m_buffer.reset(new circular_queue<uint8_t>((bufCapacity > 0) ? bufCapacity : 64));
+    m_buffer = std::make_unique<circular_queue<uint8_t>>((bufCapacity > 0) ? bufCapacity : 64);
     if (m_parityMode)
     {
-        m_parityBuffer.reset(new circular_queue<uint8_t>((m_buffer->capacity() + 7) / 8));
+        m_parityBuffer = std::make_unique<circular_queue<uint8_t>>((m_buffer->capacity() + 7) / 8);
         m_parityInPos = m_parityOutPos = 1;
     }
-    m_isrBuffer.reset(new circular_queue<uint32_t, UARTBase*>((isrBufCapacity > 0) ?
-        isrBufCapacity : m_buffer->capacity() * (2 + m_dataBits + static_cast<bool>(m_parityMode))));
+    m_isrBuffer = std::make_unique<circular_queue<uint32_t, UARTBase*>>((isrBufCapacity > 0) ?
+        isrBufCapacity : m_buffer->capacity() * (2 + m_dataBits + static_cast<bool>(m_parityMode)));
     if (m_buffer && (!m_parityMode || m_parityBuffer) && m_isrBuffer) {
         m_rxValid = true;
         setRxGPIOPinMode();
@@ -109,9 +97,7 @@ void UARTBase::beginRx(bool hasPullUp, int bufCapacity, int isrBufCapacity) {
 }
 
 void UARTBase::beginTx() {
-#if !defined(ESP8266)
     m_txReg = portOutputRegister(digitalPinToPort(m_txPin));
-#endif
     m_txBitMask = digitalPinToBitMask(m_txPin);
     m_txValid = true;
     if (!m_oneWire) {
@@ -279,7 +265,6 @@ void UARTBase::lazyDelay() {
     // Disable interrupts again if applicable
     if (!m_intTxEnabled) { disableInterrupts(); }
 }
-
 void IRAM_ATTR UARTBase::preciseDelay() {
     uint32_t now;
     do {
@@ -294,16 +279,7 @@ void IRAM_ATTR UARTBase::writePeriod(
     preciseDelay();
     if (dutyCycle)
     {
-#if defined(ESP8266)
-        if (16 == m_txPin) {
-            GP16O = 1;
-        }
-        else {
-            GPOS = m_txBitMask;
-        }
-#else
         *m_txReg = *m_txReg | m_txBitMask;
-#endif
         m_periodDuration += dutyCycle;
         if (offCycle || (withStopBit && !m_invert)) {
             if (!withStopBit || m_invert) {
@@ -316,16 +292,7 @@ void IRAM_ATTR UARTBase::writePeriod(
     }
     if (offCycle)
     {
-#if defined(ESP8266)
-        if (16 == m_txPin) {
-            GP16O = 0;
-        }
-        else {
-            GPOC = m_txBitMask;
-        }
-#else
         *m_txReg = *m_txReg & ~m_txBitMask;
-#endif
         m_periodDuration += offCycle;
         if (withStopBit && m_invert) lazyDelay();
     }
@@ -459,16 +426,9 @@ int UARTBase::peek() {
 }
 
 void UARTBase::rxBits() {
-#ifdef ESP8266
-    if (m_isrOverflow.load()) {
-        m_overflow = true;
-        m_isrOverflow.store(false);
-    }
-#else
     if (m_isrOverflow.exchange(false)) {
         m_overflow = true;
     }
-#endif
 
     m_isrBuffer->for_each(m_isrBufferForEachDel);
 
@@ -603,17 +563,3 @@ void UARTBase::onReceive(Delegate<void(), void*>&& handler) {
     m_rxHandler = std::move(handler);
     restoreInterrupts();
 }
-
-#if __GNUC__ < 12
-// The template member functions below must be in IRAM, but due to a bug GCC doesn't currently
-// honor the attribute. Instead, it is possible to do explicit specialization and adorn
-// these with the IRAM attribute:
-// Delegate<>::operator (), circular_queue<>::available,
-// circular_queue<>::available_for_push, circular_queue<>::push_peek, circular_queue<>::push
-
-template void IRAM_ATTR delegate::detail::DelegateImpl<void*, void>::operator()() const;
-template size_t IRAM_ATTR circular_queue<uint32_t, UARTBase*>::available() const;
-template bool IRAM_ATTR circular_queue<uint32_t, UARTBase*>::push(uint32_t&&);
-template bool IRAM_ATTR circular_queue<uint32_t, UARTBase*>::push(const uint32_t&);
-#endif // __GNUC__ < 12
-
