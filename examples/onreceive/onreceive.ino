@@ -1,80 +1,77 @@
-// On ESP8266:
-// Runs up to 115200bps at 80MHz, 250000bps at 160MHz, with nearly zero errors.
-// This example is currently not ported to ESP32, which is based on FreeRTOS.
+// Runs up to 115200bps with nearly zero errors using FreeRTOS task notifications / semaphores.
+// Connect local D5 (RX) and D6 (TX) together for loopback, or wire to an external UART.
 
 #include <SoftwareSerial.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 
 #ifndef D5
-#define D8 (15)
-#define D5 (14)
-#define D7 (13)
-#define D6 (12)
-#define RX (3)
-#define TX (1)
+#if defined(CONFIG_IDF_TARGET_ESP32C3)
+#define D5 (4)
+#define D6 (6)
+#elif defined(CONFIG_IDF_TARGET_ESP32H2)
+#define D5 (4)
+#define D6 (10)
+#else
+#define D5 (18)
+#define D6 (19)
+#endif
 #endif
 
 #define BAUD_RATE 115200
 #define MAX_FRAMEBITS (1 + 8 + 1 + 2)
 
 EspSoftwareSerial::UART testSerial;
-
-// Becomes set from ISR / IRQ callback function.
-std::atomic<bool> rxPending(false);
+SemaphoreHandle_t rxSem = nullptr;
 
 void IRAM_ATTR receiveHandler() {
-	rxPending.store(true);
-	esp_schedule();
+    BaseType_t xHigherPriorityTaskWoken = pdFALSE;
+    if (rxSem != nullptr) {
+        xSemaphoreGiveFromISR(rxSem, &xHigherPriorityTaskWoken);
+        if (xHigherPriorityTaskWoken == pdTRUE) {
+            portYIELD_FROM_ISR();
+        }
+    }
 }
 
 void setup() {
-	Serial.begin(115200);
-	Serial.setDebugOutput(false);
-	Serial.swap();
-	testSerial.begin(BAUD_RATE, EspSoftwareSerial::SWSERIAL_8N1, RX, TX);
-	// Only half duplex this way, but reliable TX timings for high bps
-	testSerial.enableIntTx(false);
-	testSerial.onReceive(receiveHandler);
+    Serial.begin(115200);
+    rxSem = xSemaphoreCreateBinary();
 
-	testSerial.println(PSTR("\nSoftware serial onReceive() event test started"));
+    testSerial.begin(BAUD_RATE, EspSoftwareSerial::SWSERIAL_8N1, D5, D6);
+    // Only half duplex this way, but reliable TX timings for high bps
+    testSerial.enableIntTx(false);
+    testSerial.onReceive(receiveHandler);
 
-	for (char ch = ' '; ch <= 'z'; ch++) {
-		testSerial.write(ch);
-	}
-	testSerial.println();
+    Serial.println(PSTR("\nSoftware serial onReceive() FreeRTOS event test started"));
+
+    for (char ch = ' '; ch <= 'z'; ch++) {
+        testSerial.write(ch);
+    }
+    testSerial.println();
 }
 
 void loop() {
-#ifdef ESP8266
-	bool isRxPending = rxPending.load();
-	if (isRxPending) {
-		rxPending.store(false);
-	}
-#else
-	bool isRxPending = m_isrOverflow.exchange(false);
-#endif
-	auto avail = testSerial.available();
-	if (isRxPending && !avail) {
-		// event fired on start bit, wait until first stop bit of longest frame
-		delayMicroseconds(1 + MAX_FRAMEBITS * 1000000 / BAUD_RATE);
-		avail = testSerial.available();
-	}
-	if (!avail) {
-		// On development board, idle power draw at USB:
-		// with yield() 77mA, 385mW (160MHz: 82mA, 410mW)
-		// with esp_suspend() 20mA, 100mW (at 160MHz, too)
-		//yield();
-		esp_suspend();
-		return;
-	}
-	// try to force to half-duplex
-	decltype(avail) prev_avail;
-	do {
-		delayMicroseconds(1 + MAX_FRAMEBITS * 1000000 / BAUD_RATE);
-		prev_avail = avail;
-	} while (prev_avail != (avail = testSerial.available()));
-	while (avail > 0) {
-		testSerial.write(testSerial.read());
-		avail = testSerial.available();
-	}
-	testSerial.println();
+    bool isRxPending = (rxSem != nullptr) && (xSemaphoreTake(rxSem, pdMS_TO_TICKS(1000)) == pdTRUE);
+    auto avail = testSerial.available();
+    if (isRxPending && !avail) {
+        // event fired on start bit, wait until first stop bit of longest frame
+        delayMicroseconds(1 + MAX_FRAMEBITS * 1000000 / BAUD_RATE);
+        avail = testSerial.available();
+    }
+    if (!avail) {
+        return;
+    }
+    // try to force to half-duplex
+    decltype(avail) prev_avail;
+    do {
+        delayMicroseconds(1 + MAX_FRAMEBITS * 1000000 / BAUD_RATE);
+        prev_avail = avail;
+    } while (prev_avail != (avail = testSerial.available()));
+    while (avail > 0) {
+        testSerial.write(testSerial.read());
+        avail = testSerial.available();
+    }
+    testSerial.println();
 }
+
