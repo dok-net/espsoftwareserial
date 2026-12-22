@@ -29,25 +29,32 @@ jobs:
           - examples/repeater/repeater.ino
 
     steps:
-      - name: Checkout repository
+      - name: Checkout EspSoftwareSerial
         uses: actions/checkout@v4
+        with:
+          path: EspSoftwareSerial
+
+      - name: Checkout ghostl dependency
+        uses: actions/checkout@v4
+        with:
+          repository: dok-net/ghostl
+          path: ghostl
 
       - name: Setup Arduino CLI
         uses: arduino/setup-arduino-cli@v2
 
-      - name: Install ESP32 core and ghostl dependency
+      - name: Install ESP32 core
         run: |
           arduino-cli config init
           arduino-cli core update-index
           arduino-cli core install esp32:esp32
-          arduino-cli config set library.enable_unsafe_install true
-          arduino-cli lib install --git-url https://github.com
 
-      - name: Link library into sketchbook
+      - name: Link libraries into sketchbook
         run: |
           mkdir -p ~/Arduino/libraries
-          ln -s "$GITHUB_WORKSPACE" ~/Arduino/libraries/EspSoftwareSerial
+          ln -s "$GITHUB_WORKSPACE/EspSoftwareSerial" ~/Arduino/libraries/EspSoftwareSerial
+          ln -s "$GITHUB_WORKSPACE/ghostl" ~/Arduino/libraries/ghostl
 
       - name: Compile ${{ matrix.sketch }} for ${{ matrix.fqbn }}
         run: |
-          arduino-cli compile --warnings all --fqbn ${{ matrix.fqbn }} ${{ matrix.sketch }}
+          arduino-cli compile --warnings all --fqbn ${{ matrix.fqbn }} "EspSoftwareSerial/${{ matrix.sketch }}"
