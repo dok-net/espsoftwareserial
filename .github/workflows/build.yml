@@ -38,10 +38,10 @@ jobs:
       - name: Install ESP32 core and ghostl dependency
         run: |
           arduino-cli config init
-          arduino-cli config add board_manager.additional_urls https://github.io
           arduino-cli core update-index
           arduino-cli core install esp32:esp32
-          arduino-cli lib install ghostl
+          arduino-cli config set library.enable_unsafe_install true
+          arduino-cli lib install --git-url https://github.com
 
       - name: Link library into sketchbook
         run: |
@@ -51,4 +51,3 @@ jobs:
       - name: Compile ${{ matrix.sketch }} for ${{ matrix.fqbn }}
         run: |
           arduino-cli compile --warnings all --fqbn ${{ matrix.fqbn }} ${{ matrix.sketch }}
-
